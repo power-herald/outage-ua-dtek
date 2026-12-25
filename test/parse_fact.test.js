@@ -11,7 +11,7 @@ test('extracts stabilizing notices independently and includes them in the hash',
   const output = path.join(directory, 'output.json');
   const script = path.join(__dirname, '..', 'scripts', 'parse_fact.js');
   const parse = (notice) => {
-    fs.writeFileSync(input, `<script>DisconSchedule.fact = {}</script>${notice}`);
+    fs.writeFileSync(input, `<script>DisconSchedule.fact = {}; DisconSchedule.preset = {}</script>${notice}`);
     execFileSync(process.execPath, [script, '--region', 'test', '--in', input, '--out', output]);
     const result = JSON.parse(fs.readFileSync(output, 'utf8'));
     assert.equal(result.lastUpdateStatus.ok, true);
@@ -32,7 +32,7 @@ test('extracts stabilizing notices independently and includes them in the hash',
 
     const existingBehavior = parse('<div class="m-attention__text"><p><strong>стабілізаційні</strong></p></div>');
     assert.equal(existingBehavior.stabilizing.enabled, true);
-    assert.equal(existingBehavior.emergency.enabled, true);
+    assert.equal(existingBehavior.emergency.enabled, false);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -44,7 +44,7 @@ test('extracts district emergency text without changing general emergency detect
   const output = path.join(directory, 'output.json');
   const script = path.join(__dirname, '..', 'scripts', 'parse_fact.js');
   const parse = (notice) => {
-    fs.writeFileSync(input, `<script>DisconSchedule.fact = {}</script>${notice}`);
+    fs.writeFileSync(input, `<script>DisconSchedule.fact = {}; DisconSchedule.preset = {}</script>${notice}`);
     execFileSync(process.execPath, [script, '--region', 'test', '--in', input, '--out', output]);
     const result = JSON.parse(fs.readFileSync(output, 'utf8'));
     assert.equal(result.lastUpdateStatus.ok, true);
@@ -66,6 +66,55 @@ test('extracts district emergency text without changing general emergency detect
 
     const both = parse('<div class="m-attention__text"><p><strong>екстрені</strong> <strong>аварійне відключення</strong> в районі.</p></div>');
     assert.deepEqual(both.emergency, { enabled: true, enabled_districts: ' в районі.' });
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('does not overwrite snapshots when the source page contains no extractable schedule', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'outage-invalid-test-'));
+  const input = path.join(directory, 'input.html');
+  const output = path.join(directory, 'output.json');
+  const script = path.join(__dirname, '..', 'scripts', 'parse_fact.js');
+  const original = '{"regionId":"test","fact":{"existing":true}}\n';
+  const run = () => execFileSync(process.execPath, [script, '--region', 'test', '--in', input, '--out', output]);
+
+  try {
+    fs.writeFileSync(output, original);
+    fs.writeFileSync(input, '<html><body><div role="dialog">Temporary source error</div></body></html>');
+    run();
+    assert.equal(fs.readFileSync(output, 'utf8'), original);
+
+    fs.writeFileSync(input, '<script>DisconSchedule.fact = {"partial": true}</script>');
+    run();
+    assert.equal(fs.readFileSync(output, 'utf8'), original);
+
+    fs.rmSync(output);
+    run();
+    assert.equal(fs.existsSync(output), false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('does not overwrite snapshots while the maintenance popup is present', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'outage-maintenance-test-'));
+  const input = path.join(directory, 'input.html');
+  const output = path.join(directory, 'output.json');
+  const script = path.join(__dirname, '..', 'scripts', 'parse_fact.js');
+  const original = '{"regionId":"test","fact":{"existing":true}}\n';
+
+  try {
+    fs.writeFileSync(output, original);
+    fs.writeFileSync(input, [
+      '<script>DisconSchedule.fact = {"stale":true}</script>',
+      '<div role="dialog">',
+      '<h2>Шановні клієнти!</h2>',
+      '<p>Ми проводимо технічні роботи, деякі сервіси тимчасово недоступні.</p>',
+      '</div>',
+    ].join(''));
+    execFileSync(process.execPath, [script, '--region', 'test', '--in', input, '--out', output]);
+    assert.equal(fs.readFileSync(output, 'utf8'), original);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

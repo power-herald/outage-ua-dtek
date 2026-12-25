@@ -53,6 +53,11 @@ const BACKOFF_MS = Number(process.env.FETCH_BACKOFF_MS || 2000);
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
+function hasMaintenanceNotice(text) {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  return /ми\s+проводимо\s+технічні\s+роботи.{0,120}деякі\s+сервіси\s+тимчасово\s+недоступні/i.test(normalized);
+}
+
 function isSuspectHtml(html) {
   if (!html) return true;
   const len = html.length;
@@ -63,6 +68,7 @@ function isSuspectHtml(html) {
 
 async function fetchWithRetry(ctx, url, region) {
   let lastHtml = '';
+  let lastReason = 'No response received';
   for (let attempt = 1; attempt <= MAX_RETRY; attempt++) {
     const page = await ctx.newPage();
     try {
@@ -71,9 +77,29 @@ async function fetchWithRetry(ctx, url, region) {
       } else {
         console.log(`[INFO] (PW) Fetching region='${region}' url=${url}`);
       }
-      await page.goto(url, { waitUntil: 'networkidle', timeout: 120_000 });
+      const response = await page.goto(url, { waitUntil: 'networkidle', timeout: 120_000 });
+      const status = response?.status();
+      if (status && (status < 200 || status >= 400)) {
+        lastReason = `HTTP ${status}`;
+        console.warn(`[WARN] (PW) ${lastReason} for region='${region}' on attempt ${attempt}/${MAX_RETRY}`);
+        if (attempt < MAX_RETRY) {
+          const jitter = Math.floor(Math.random() * 400);
+          await sleep(BACKOFF_MS * attempt + jitter);
+        }
+        continue;
+      }
       // Small extra wait to let client-side scripts settle if any
       await page.waitForTimeout(500);
+      const pageText = await page.locator('body').innerText();
+      if (hasMaintenanceNotice(pageText)) {
+        lastReason = 'Maintenance notice is present';
+        console.warn(`[WARN] (PW) ${lastReason} for region='${region}' on attempt ${attempt}/${MAX_RETRY}`);
+        if (attempt < MAX_RETRY) {
+          const jitter = Math.floor(Math.random() * 400);
+          await sleep(BACKOFF_MS * attempt + jitter);
+        }
+        continue;
+      }
       const html = await page.content();
       lastHtml = html;
       const suspect = isSuspectHtml(html);
@@ -83,13 +109,15 @@ async function fetchWithRetry(ctx, url, region) {
       }
       // Log reason and backoff before next try (unless last)
       const reason = `${bytes} bytes${bytes < MIN_BYTES ? ' < MIN_HTML_BYTES' : ''}${html.includes('DisconSchedule.fact') ? '' : ', missing DisconSchedule.fact'}${html.includes('DisconSchedule.preset') ? '' : ', missing DisconSchedule.preset'}`;
+      lastReason = reason;
       console.warn(`[WARN] (PW) Suspect HTML for region='${region}' on attempt ${attempt}/${MAX_RETRY}: ${reason}`);
       if (attempt < MAX_RETRY) {
         const jitter = Math.floor(Math.random() * 400);
         await sleep(BACKOFF_MS * attempt + jitter);
       }
     } catch (e) {
-      console.warn(`[WARN] (PW) Error attempt ${attempt}/${MAX_RETRY} region='${region}': ${e?.message || e}`);
+      lastReason = e?.message || String(e);
+      console.warn(`[WARN] (PW) Error attempt ${attempt}/${MAX_RETRY} region='${region}': ${lastReason}`);
       if (attempt < MAX_RETRY) {
         const jitter = Math.floor(Math.random() * 400);
         await sleep(BACKOFF_MS * attempt + jitter);
@@ -98,7 +126,7 @@ async function fetchWithRetry(ctx, url, region) {
       await page.close();
     }
   }
-  return { ok: false, html: lastHtml, bytes: (lastHtml || '').length, attempt: MAX_RETRY };
+  return { ok: false, html: lastHtml, bytes: (lastHtml || '').length, attempt: MAX_RETRY, reason: lastReason };
 }
 
 for (const r of regions) {
@@ -108,14 +136,14 @@ for (const r of regions) {
     continue;
   }
   const outFile = path.join('outputs', `${r}.html`);
+  // Prevent a previous local fetch from being parsed if this fetch yields no valid data.
+  await fs.rm(outFile, { force: true });
   const res = await fetchWithRetry(context, url, r);
   if (res.ok) {
     await fs.writeFile(outFile, res.html);
     console.log(`[OK] (PW) Saved ${outFile} (${res.bytes} bytes)`);
   } else {
-    // Save whatever we could fetch for diagnostics
-    await fs.writeFile(outFile, res.html || '<!-- empty -->');
-    console.warn(`[WARN] (PW) Saved suspect HTML after ${res.attempt} attempts for region='${r}' (${res.bytes} bytes)`);
+    console.warn(`[WARN] (PW) Skipped region='${r}' after ${res.attempt} attempts: ${res.reason}`);
   }
 }
 

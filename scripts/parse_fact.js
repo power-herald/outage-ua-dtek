@@ -103,53 +103,6 @@ function loadExisting(file) {
   }
 }
 
-function loadTemplateBase(regionId) {
-  let template = null;
-  try {
-    const tplPath = path.join(__dirname, '..', 'templates', 'json', 'data.json');
-    template = JSON.parse(fs.readFileSync(tplPath, 'utf8'));
-  } catch (_) {
-    // Fallback minimal template if _template.json is unavailable
-    template = {
-      regionId: regionId || null,
-      regionAffiliation: null,
-      lastUpdated: null,
-      fact: null,
-      preset: null,
-      emergency: { enabled: false, enabled_districts: null },
-      stabilizing: { enabled: false },
-      lastUpdateStatus: { status: 'idle', ok: true, code: null, message: null, at: null, attempt: 0 },
-      meta: {
-        schemaVersion: '1.1.0',
-        contentHash: null
-      }
-    };
-  }
-  // Apply regionId if provided
-  template.regionId = regionId || template.regionId || null;
-  return template;
-}
-
-function updateStatusOnError(existingObj, regionId, _upstream, code, message) {
-  const now = isoNow();
-  const base = existingObj || loadTemplateBase(regionId);
-  // preserve fact/preset and lastUpdated as-is; only update status/meta fields
-  const prevAttempt = (base.lastUpdateStatus && typeof base.lastUpdateStatus.attempt === 'number') ? base.lastUpdateStatus.attempt : 0;
-  base.lastUpdateStatus = {
-    status: 'error',
-    ok: false,
-    code: code,
-    message: message,
-    at: now,
-    attempt: prevAttempt + 1,
-  };
-  // meta remains minimal per new schema
-  if (base.meta && typeof base.meta === 'object') {
-    base.meta.schemaVersion = base.meta.schemaVersion || '1.1.0';
-  }
-  return base;
-}
-
 function isObject(x) { return x && typeof x === 'object' && !Array.isArray(x); }
 
 function pad2(n) { return String(n).padStart(2, '0'); }
@@ -267,6 +220,17 @@ function extractStabilizingEnabled(html) {
   return false;
 }
 
+function hasMaintenanceNotice(html) {
+  const text = html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
+    .replace(/&#(\d+);/g, (_, value) => String.fromCodePoint(Number(value)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, value) => String.fromCodePoint(parseInt(value, 16)))
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /ми\s+проводимо\s+технічні\s+роботи.{0,120}деякі\s+сервіси\s+тимчасово\s+недоступні/i.test(text);
+}
+
 function buildOutput(regionId, factObj, presetObj, emergency, stabilizing) {
   const now = isoNow();
   return {
@@ -308,55 +272,45 @@ function main() {
   const regionId = args.region;
 
   if (!fs.existsSync(args.input)) {
-    console.error(`[WARN] Input not found: ${args.input}`);
-    const existing = loadExisting(args.output);
-    const errObj = updateStatusOnError(existing, regionId, null, 404, `Input not found: ${args.input}`);
-    const jsonText = args.pretty ? JSON.stringify(errObj, null, 2) : JSON.stringify(errObj);
-    writeFileAtomic(args.output, jsonText);
-    process.exit(0); // skip gracefully
+    console.warn(`[WARN] Input not found: ${args.input}; keeping existing snapshot unchanged`);
+    process.exit(0);
   }
 
   const html = readFile(args.input);
+  if (hasMaintenanceNotice(html)) {
+    console.warn(`[WARN] Maintenance notice found in ${args.input}; keeping existing snapshot unchanged`);
+    process.exit(0);
+  }
+
   const factExt = extractDisconObject(html, 'fact');
   if (factExt.error) {
-    console.error('[WARN] ' + factExt.error + ` in ${args.input}`);
-    const existing = loadExisting(args.output);
-    const errObj = updateStatusOnError(existing, regionId, null, 422, factExt.error + ` in ${args.input}`);
-    const jsonText = args.pretty ? JSON.stringify(errObj, null, 2) : JSON.stringify(errObj);
-    writeFileAtomic(args.output, jsonText);
+    console.warn('[WARN] ' + factExt.error + ` in ${args.input}; keeping existing snapshot unchanged`);
     process.exit(0);
   }
 
   const presetExt = extractDisconObject(html, 'preset');
-  // preset is optional; if missing, we'll leave it null.
-
-  const factParsed = tryParseObject(factExt.jsonLike);
-  if (factParsed.error) {
-    console.error('[WARN] ' + factParsed.error + ` in ${args.input}`);
-    const existing = loadExisting(args.output);
-    const errObj = updateStatusOnError(existing, regionId, null, 422, factParsed.error + ` in ${args.input}`);
-    const jsonText = args.pretty ? JSON.stringify(errObj, null, 2) : JSON.stringify(errObj);
-    writeFileAtomic(args.output, jsonText);
+  if (presetExt.error) {
+    console.warn('[WARN] ' + presetExt.error + ` in ${args.input}; keeping existing snapshot unchanged`);
     process.exit(0);
   }
 
-  let presetParsed = null;
-  if (!presetExt.error) {
-    const pp = tryParseObject(presetExt.jsonLike);
-    if (pp.error) {
-      console.error('[WARN] ' + pp.error + ` (preset) in ${args.input}`);
-      // If preset failed to parse, proceed with null but record error status
-      presetParsed = null;
-    } else {
-      presetParsed = pp.value;
-    }
+  const factParsed = tryParseObject(factExt.jsonLike);
+  if (factParsed.error) {
+    console.warn('[WARN] ' + factParsed.error + ` in ${args.input}; keeping existing snapshot unchanged`);
+    process.exit(0);
+  }
+
+  const presetParsed = tryParseObject(presetExt.jsonLike);
+  if (presetParsed.error) {
+    console.warn('[WARN] ' + presetParsed.error + ` (preset) in ${args.input}; keeping existing snapshot unchanged`);
+    process.exit(0);
   }
 
   const now = isoNow();
 
   const emergency = { enabled: extractEmergencyEnabled(html), enabled_districts: extractEmergencyDistricts(html) };
   const stabilizing = { enabled: extractStabilizingEnabled(html) };
-  let outObj = buildOutput(regionId, factParsed.value, presetParsed, emergency, stabilizing);
+  let outObj = buildOutput(regionId, factParsed.value, presetParsed.value, emergency, stabilizing);
 
   // Merge with existing to increment attempts
   const existing = loadExisting(args.output);
@@ -378,32 +332,20 @@ function main() {
   };
 
   // Include notice states so toggling them changes the content hash.
-  const hashInput = factExt.jsonLike + '|' + (presetExt.error ? '' : presetExt.jsonLike) + '|' + JSON.stringify(emergency) + '|' + JSON.stringify(stabilizing);
+  const hashInput = factExt.jsonLike + '|' + presetExt.jsonLike + '|' + JSON.stringify(emergency) + '|' + JSON.stringify(stabilizing);
   const hash = sha256(hashInput);
   outObj.meta.contentHash = hash;
 
   const jsonText = args.pretty ? JSON.stringify(outObj, null, 2) : JSON.stringify(outObj);
   writeFileAtomic(args.output, jsonText);
-  console.log(`[OK] Parsed ${args.region} → ${args.output} (factMethod=${factParsed.method}${presetParsed ? `, presetMethod=${presetExt.error ? 'n/a' : (tryParseObject.name && 'parsed')}` : ''}, bytes=${jsonText.length})`);
+  console.log(`[OK] Parsed ${args.region} → ${args.output} (factMethod=${factParsed.method}, presetMethod=${presetParsed.method}, bytes=${jsonText.length})`);
 }
 
 if (require.main === module) {
   try {
     main();
   } catch (e) {
-    console.error('[WARN] parse_fact crashed: ' + e.message);
-    // On crash, also update status in output file if possible
-    try {
-      const args = parseArgs(process.argv);
-      const regionId = args.region;
-      const upstream = args.upstream || null;
-      const existing = args.output ? loadExisting(args.output) : null;
-      const errObj = updateStatusOnError(existing, regionId, upstream, 500, 'parse_fact crashed: ' + e.message);
-      if (args.output) {
-        const jsonText = args.pretty ? JSON.stringify(errObj, null, 2) : JSON.stringify(errObj);
-        writeFileAtomic(args.output, jsonText);
-      }
-    } catch (_) {}
+    console.warn('[WARN] parse_fact crashed; keeping existing snapshot unchanged: ' + e.message);
     process.exit(0);
   }
 }
