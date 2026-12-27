@@ -277,32 +277,29 @@ function main() {
   }
 
   const html = readFile(args.input);
-  if (hasMaintenanceNotice(html)) {
-    console.warn(`[WARN] Maintenance notice found in ${args.input}; keeping existing snapshot unchanged`);
-    process.exit(0);
-  }
+  const maintenanceNotice = hasMaintenanceNotice(html);
 
   const factExt = extractDisconObject(html, 'fact');
   if (factExt.error) {
-    console.warn('[WARN] ' + factExt.error + ` in ${args.input}; keeping existing snapshot unchanged`);
+    console.warn('[WARN] ' + factExt.error + ` in ${args.input}${maintenanceNotice ? ' (maintenance notice is present)' : ''}; keeping existing snapshot unchanged`);
     process.exit(0);
   }
 
   const presetExt = extractDisconObject(html, 'preset');
   if (presetExt.error) {
-    console.warn('[WARN] ' + presetExt.error + ` in ${args.input}; keeping existing snapshot unchanged`);
+    console.warn('[WARN] ' + presetExt.error + ` in ${args.input}${maintenanceNotice ? ' (maintenance notice is present)' : ''}; keeping existing snapshot unchanged`);
     process.exit(0);
   }
 
   const factParsed = tryParseObject(factExt.jsonLike);
   if (factParsed.error) {
-    console.warn('[WARN] ' + factParsed.error + ` in ${args.input}; keeping existing snapshot unchanged`);
+    console.warn('[WARN] ' + factParsed.error + ` in ${args.input}${maintenanceNotice ? ' (maintenance notice is present)' : ''}; keeping existing snapshot unchanged`);
     process.exit(0);
   }
 
   const presetParsed = tryParseObject(presetExt.jsonLike);
   if (presetParsed.error) {
-    console.warn('[WARN] ' + presetParsed.error + ` (preset) in ${args.input}; keeping existing snapshot unchanged`);
+    console.warn('[WARN] ' + presetParsed.error + ` (preset) in ${args.input}${maintenanceNotice ? ' (maintenance notice is present)' : ''}; keeping existing snapshot unchanged`);
     process.exit(0);
   }
 

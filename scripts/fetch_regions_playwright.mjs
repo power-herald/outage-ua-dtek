@@ -91,21 +91,24 @@ async function fetchWithRetry(ctx, url, region) {
       // Small extra wait to let client-side scripts settle if any
       await page.waitForTimeout(500);
       const pageText = await page.locator('body').innerText();
+      const html = await page.content();
+      lastHtml = html;
+      const suspect = isSuspectHtml(html);
+      const bytes = html.length;
+      if (!suspect) {
+        if (hasMaintenanceNotice(pageText)) {
+          console.warn(`[WARN] (PW) Maintenance notice is present but schedule data is available for region='${region}'`);
+        }
+        return { ok: true, html, bytes, attempt };
+      }
       if (hasMaintenanceNotice(pageText)) {
-        lastReason = 'Maintenance notice is present';
+        lastReason = 'Maintenance notice is present without schedule data';
         console.warn(`[WARN] (PW) ${lastReason} for region='${region}' on attempt ${attempt}/${MAX_RETRY}`);
         if (attempt < MAX_RETRY) {
           const jitter = Math.floor(Math.random() * 400);
           await sleep(BACKOFF_MS * attempt + jitter);
         }
         continue;
-      }
-      const html = await page.content();
-      lastHtml = html;
-      const suspect = isSuspectHtml(html);
-      const bytes = html.length;
-      if (!suspect) {
-        return { ok: true, html, bytes, attempt };
       }
       // Log reason and backoff before next try (unless last)
       const reason = `${bytes} bytes${bytes < MIN_BYTES ? ' < MIN_HTML_BYTES' : ''}${html.includes('DisconSchedule.fact') ? '' : ', missing DisconSchedule.fact'}${html.includes('DisconSchedule.preset') ? '' : ', missing DisconSchedule.preset'}`;

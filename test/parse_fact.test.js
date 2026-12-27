@@ -97,7 +97,7 @@ test('does not overwrite snapshots when the source page contains no extractable 
   }
 });
 
-test('does not overwrite snapshots while the maintenance popup is present', () => {
+test('parses schedule data while the maintenance popup is present', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'outage-maintenance-test-'));
   const input = path.join(directory, 'input.html');
   const output = path.join(directory, 'output.json');
@@ -107,9 +107,34 @@ test('does not overwrite snapshots while the maintenance popup is present', () =
   try {
     fs.writeFileSync(output, original);
     fs.writeFileSync(input, [
-      '<script>DisconSchedule.fact = {"stale":true}</script>',
+      '<script>DisconSchedule.fact = {"fresh":true}; DisconSchedule.preset = {"data":[]}</script>',
       '<div role="dialog">',
       '<h2>Шановні клієнти!</h2>',
+      '<p>Ми проводимо технічні роботи, деякі сервіси тимчасово недоступні.</p>',
+      '</div>',
+    ].join(''));
+    execFileSync(process.execPath, [script, '--region', 'test', '--in', input, '--out', output]);
+    const result = JSON.parse(fs.readFileSync(output, 'utf8'));
+    assert.deepEqual(result.fact, { fresh: true });
+    assert.deepEqual(result.preset, { data: [] });
+    assert.equal(result.lastUpdateStatus.ok, true);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('does not overwrite snapshots when a maintenance page cannot be parsed', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'outage-maintenance-invalid-test-'));
+  const input = path.join(directory, 'input.html');
+  const output = path.join(directory, 'output.json');
+  const script = path.join(__dirname, '..', 'scripts', 'parse_fact.js');
+  const original = '{"regionId":"test","fact":{"existing":true}}\n';
+
+  try {
+    fs.writeFileSync(output, original);
+    fs.writeFileSync(input, [
+      '<script>DisconSchedule.fact = {"broken": }; DisconSchedule.preset = {"data":[]}</script>',
+      '<div role="dialog">',
       '<p>Ми проводимо технічні роботи, деякі сервіси тимчасово недоступні.</p>',
       '</div>',
     ].join(''));
