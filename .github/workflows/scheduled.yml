@@ -25,6 +25,9 @@ jobs:
       REGION_SOURCES_JSON: ${{ secrets.REGION_SOURCES_JSON }}
       REGION: ${{ github.event.inputs.region || vars.REGION }}
       GPV: ${{ github.event.inputs.gpv || vars.GPV }}
+      SOCKS_PROXY_SERVER: ${{ vars.SOCKS_PROXY_SERVER }}
+      SOCKS_PROXY_USERNAME: ${{ secrets.SOCKS_PROXY_USERNAME }}
+      SOCKS_PROXY_PASSWORD: ${{ secrets.SOCKS_PROXY_PASSWORD }}
       TARGET_BRANCH: main
     steps:
       - name: Checkout repository
@@ -57,6 +60,43 @@ jobs:
       - name: Ensure Playwright Chromium is installed
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx --yes playwright install --with-deps chromium
+
+      - name: Validate SOCKS5 configuration
+        if: env.SOCKS_PROXY_SERVER != '' || env.SOCKS_PROXY_USERNAME != '' || env.SOCKS_PROXY_PASSWORD != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SOCKS_PROXY_SERVER:-}" ] || [ -z "${SOCKS_PROXY_USERNAME:-}" ] || [ -z "${SOCKS_PROXY_PASSWORD:-}" ]; then
+            echo "[ERROR] SOCKS_PROXY_SERVER variable and SOCKS_PROXY_USERNAME / SOCKS_PROXY_PASSWORD secrets must all be configured." >&2
+            exit 1
+          fi
+
+      - name: Configure local SOCKS5 relay
+        if: env.SOCKS_PROXY_SERVER != '' && env.SOCKS_PROXY_USERNAME != '' && env.SOCKS_PROXY_PASSWORD != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          relay_log="${RUNNER_TEMP}/socks-proxy-relay.log"
+          node scripts/socks_proxy_bridge.mjs >"${relay_log}" 2>&1 &
+          relay_pid=$!
+          echo "${relay_pid}" > "${RUNNER_TEMP}/socks-proxy-relay.pid"
+
+          for _ in $(seq 1 50); do
+            if grep -q "Local SOCKS relay ready" "${relay_log}"; then
+              echo "LOCAL_SOCKS_PROXY=socks5://127.0.0.1:1080" >> "${GITHUB_ENV}"
+              exit 0
+            fi
+            if ! kill -0 "${relay_pid}" 2>/dev/null; then
+              cat "${relay_log}" >&2
+              exit 1
+            fi
+            sleep 0.1
+          done
+
+          echo "[ERROR] Timed out waiting for the local SOCKS relay." >&2
+          cat "${relay_log}" >&2
+          kill "${relay_pid}"
+          exit 1
 
       - name: Fetch HTML for each region (with Playwright fallback)
         shell: bash

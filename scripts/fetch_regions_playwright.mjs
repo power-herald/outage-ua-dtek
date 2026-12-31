@@ -9,6 +9,7 @@
 //   MAX_FETCH_RETRY=3           # attempts per region (default 3)
 //   MIN_HTML_BYTES=1500         # minimal acceptable HTML size (default 1500)
 //   FETCH_BACKOFF_MS=2000       # base backoff in ms (default 2000)
+//   LOCAL_SOCKS_PROXY=socks5://127.0.0.1:1080 # optional local unauthenticated SOCKS relay
 //
 // Notes:
 // - Requires: Node.js 18+, Playwright (Chromium). In CI run: `npx playwright install --with-deps chromium`
@@ -40,7 +41,31 @@ const regions = onlyRegion ? [onlyRegion] : Object.keys(sources);
 
 await fs.mkdir('outputs', { recursive: true });
 
-const browser = await chromium.launch({ headless: true });
+const localSocksProxy = process.env.LOCAL_SOCKS_PROXY?.trim();
+let proxy;
+if (localSocksProxy) {
+  let parsedProxy;
+  try {
+    parsedProxy = new URL(localSocksProxy);
+  } catch {
+    console.error('[ERROR] LOCAL_SOCKS_PROXY is not a valid URL');
+    process.exit(1);
+  }
+  if (
+    !['socks5:', 'socks5h:'].includes(parsedProxy.protocol)
+    || !['127.0.0.1', 'localhost', '[::1]'].includes(parsedProxy.hostname)
+    || parsedProxy.username
+    || parsedProxy.password
+    || !parsedProxy.port
+  ) {
+    console.error('[ERROR] LOCAL_SOCKS_PROXY must be an unauthenticated SOCKS5 URL on localhost');
+    process.exit(1);
+  }
+  proxy = { server: localSocksProxy };
+  console.log(`[INFO] (PW) Using local SOCKS relay at ${parsedProxy.host}`);
+}
+
+const browser = await chromium.launch({ headless: true, ...(proxy && { proxy }) });
 const context = await browser.newContext({
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
   locale: 'uk-UA',
