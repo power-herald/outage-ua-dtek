@@ -157,6 +157,8 @@ async function fetchWithRetry(ctx, url, region) {
   return { ok: false, html: lastHtml, bytes: (lastHtml || '').length, attempt: MAX_RETRY, reason: lastReason };
 }
 
+let attemptedRegions = 0;
+let successfulRegions = 0;
 for (const r of regions) {
   const url = sources[r];
   if (!url) {
@@ -166,9 +168,11 @@ for (const r of regions) {
   const outFile = path.join('outputs', `${r}.html`);
   // Prevent a previous local fetch from being parsed if this fetch yields no valid data.
   await fs.rm(outFile, { force: true });
+  attemptedRegions++;
   const res = await fetchWithRetry(context, url, r);
   if (res.ok) {
     await fs.writeFile(outFile, res.html);
+    successfulRegions++;
     console.log(`[OK] (PW) Saved ${outFile} (${res.bytes} bytes)`);
   } else {
     console.warn(`[WARN] (PW) Skipped region='${r}' after ${res.attempt} attempts: ${res.reason}`);
@@ -176,3 +180,7 @@ for (const r of regions) {
 }
 
 await browser.close();
+if (localSocksProxy && attemptedRegions > 0 && successfulRegions === 0) {
+  console.error('[ERROR] No regions could be fetched through the SOCKS relay');
+  process.exitCode = 1;
+}

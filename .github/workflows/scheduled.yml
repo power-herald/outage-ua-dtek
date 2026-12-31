@@ -113,16 +113,28 @@ jobs:
           mkdir -p outputs
 
           # If REGION is set — pass it to the script; otherwise fetch all
+          fetch_status=0
           if [ -n "${REGION:-}" ]; then
             echo "[INFO] Running Playwright fetcher for region='$REGION'"
-            node scripts/fetch_regions_playwright.mjs "$REGION" || true
+            node scripts/fetch_regions_playwright.mjs "$REGION" || fetch_status=$?
           else
             echo "[INFO] Running Playwright fetcher for all regions"
-            node scripts/fetch_regions_playwright.mjs || true
+            node scripts/fetch_regions_playwright.mjs || fetch_status=$?
           fi
 
-          # Always exit 0 to not fail the pipeline on partial fetch issues
+          if [ "${fetch_status}" -ne 0 ] && [ -n "${LOCAL_SOCKS_PROXY:-}" ]; then
+            exit "${fetch_status}"
+          fi
+
+          # Preserve the existing direct-fetch behavior on partial fetch issues.
           exit 0
+
+      - name: Show SOCKS relay diagnostics
+        if: always() && env.LOCAL_SOCKS_PROXY != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat "${RUNNER_TEMP}/socks-proxy-relay.log"
 
       - name: Parse DisconSchedule.fact into JSON per region (skip failures)
         shell: bash

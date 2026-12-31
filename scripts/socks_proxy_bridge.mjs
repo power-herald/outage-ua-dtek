@@ -46,6 +46,14 @@ const password = requireCredential('SOCKS_PROXY_PASSWORD');
 const listenHost = '127.0.0.1';
 const listenPort = Number(process.env.LOCAL_SOCKS_PORT || 1080);
 
+function safeErrorMessage(error) {
+  let message = String(error?.message || error);
+  for (const secret of [username, password]) {
+    message = message.split(secret).join('[redacted]');
+  }
+  return message.replace(/[\r\n]/g, ' ');
+}
+
 if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) {
   throw new Error('LOCAL_SOCKS_PORT must be an integer from 0 to 65535');
 }
@@ -166,7 +174,7 @@ const server = net.createServer(client => {
           timeout: 30_000,
         }));
       } catch (error) {
-        console.error(`[ERROR] Upstream SOCKS connection failed: ${error?.message || error}`);
+        console.error(`[ERROR] Upstream SOCKS connection failed: ${safeErrorMessage(error)}`);
         sendFailure(client, mapFailure(error));
         return;
       }
@@ -189,7 +197,7 @@ const server = net.createServer(client => {
       tunnel.pipe(client);
       client.resume();
     } catch (error) {
-      console.error(`[ERROR] Invalid local SOCKS request: ${error?.message || error}`);
+      console.error(`[ERROR] Invalid local SOCKS request: ${safeErrorMessage(error)}`);
       sendFailure(client);
     }
   });
