@@ -145,12 +145,12 @@ test('does not overwrite snapshots when a maintenance page cannot be parsed', ()
   }
 });
 
-test('filters GPV groups only for the selected region', () => {
+test('filters multiple GPV groups only for the selected region', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'outage-gpv-test-'));
   const script = path.join(__dirname, '..', 'scripts', 'filter_gpv.mjs');
   const original = {
-    fact: { data: { today: { 'GPV1.1': { 1: 'yes' }, 'GPV1.2': { 1: 'no' } } }, update: 'today' },
-    preset: { data: { 'GPV1.1': [1], 'GPV1.2': [2] }, update: 'week' },
+    fact: { data: { today: { 'GPV1.1': { 1: 'yes' }, 'GPV1.2': { 1: 'no' }, 'GPV2.1': { 1: 'maybe' } } }, update: 'today' },
+    preset: { data: { 'GPV1.1': [1], 'GPV1.2': [2], 'GPV2.1': [3] }, update: 'week' },
     emergency: { enabled: false },
     stabilizing: { enabled: false },
     meta: { contentHash: 'original' },
@@ -164,15 +164,18 @@ test('filters GPV groups only for the selected region', () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(files[0], 'utf8')), original);
     run('gpv1.2', '');
     assert.deepEqual(JSON.parse(fs.readFileSync(files[0], 'utf8')), original);
-    run('gpv1.2', 'first');
+    run(' gpv1.1, GPV1.2 ', 'first');
     const result = JSON.parse(fs.readFileSync(files[0], 'utf8'));
-    assert.deepEqual(result.fact.data.today, { 'GPV1.2': { 1: 'no' } });
-    assert.deepEqual(result.preset.data, { 'GPV1.2': [2] });
+    assert.deepEqual(result.fact.data.today, {
+      'GPV1.1': { 1: 'yes' },
+      'GPV1.2': { 1: 'no' },
+    });
+    assert.deepEqual(result.preset.data, { 'GPV1.1': [1], 'GPV1.2': [2] });
     assert.equal(result.fact.update, 'today');
     assert.equal(result.preset.update, 'week');
     assert.notEqual(result.meta.contentHash, 'original');
     assert.deepEqual(JSON.parse(fs.readFileSync(files[1], 'utf8')), original);
-    assert.throws(() => run('invalid', 'first'));
+    assert.throws(() => run('GPV1.1,invalid', 'first'));
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

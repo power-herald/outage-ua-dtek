@@ -9,7 +9,7 @@ on:
         required: false
         type: string
       gpv:
-        description: 'Optional: keep only this GPV group in the selected region (e.g. GPV1.2)'
+        description: 'Optional: comma- or space-separated GPV groups to keep (e.g. GPV1.1,GPV1.2)'
         required: false
         type: string
 
@@ -91,7 +91,7 @@ jobs:
           echo "[INFO] Parsing outputs/*.html into data/*.json via Node batch parser"
           node scripts/batch_parse.mjs
 
-      - name: Filter output data by GPV
+      - name: Filter output data by GPV groups
         if: env.GPV != '' && env.REGION != ''
         run: node scripts/filter_gpv.mjs
 

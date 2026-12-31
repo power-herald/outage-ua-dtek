@@ -2,19 +2,23 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const gpv = (process.env.GPV || '').trim();
+const gpvInput = (process.env.GPV || '').trim();
 const region = process.env.REGION || '';
-if (!gpv || !region) process.exit(0);
-if (!/^GPV\d+\.\d+$/i.test(gpv)) {
-  console.error('[ERROR] GPV must be a group identifier such as GPV1.2.');
+if (!gpvInput || !region) process.exit(0);
+
+const gpvs = [...new Set(gpvInput.split(/[\s,]+/).filter(Boolean))];
+const invalidGpv = gpvs.find(gpv => !/^GPV\d+\.\d+$/i.test(gpv));
+if (invalidGpv) {
+  console.error(`[ERROR] Invalid GPV identifier "${invalidGpv}". Expected a group identifier such as GPV1.2.`);
   process.exit(1);
 }
+const selectedGpvs = new Set(gpvs.map(gpv => gpv.toLowerCase()));
 
 function filterGroups(value) {
   if (!value || typeof value !== 'object') return false;
   let changed = false;
   for (const key of Object.keys(value)) {
-    if (/^GPV\d+\.\d+$/i.test(key) && key.toLowerCase() !== gpv.toLowerCase()) {
+    if (/^GPV\d+\.\d+$/i.test(key) && !selectedGpvs.has(key.toLowerCase())) {
       delete value[key];
       changed = true;
     } else if (filterGroups(value[key])) {
@@ -38,5 +42,5 @@ for (const entry of await readdir(dataDir, { withFileTypes: true })) {
       .digest('hex');
   }
   await writeFile(file, JSON.stringify(data, null, 2) + '\n');
-  console.log(`[INFO] Filtered ${file} to ${gpv}`);
+  console.log(`[INFO] Filtered ${file} to ${gpvs.join(', ')}`);
 }
